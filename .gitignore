@@ -1,0 +1,12 @@
+# build artifacts / fetched components
+rootfs/
+components/
+out/
+*.apk
+*.aab
+# never publish: signing keys, game files
+*.keystore
+*.jks
+games/
+# local
+.DS_Store
