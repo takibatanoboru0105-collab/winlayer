@@ -40,10 +40,16 @@
 - **方針変更（2026-12-10、ユーザー指示「Arm64向けのやつを探してAndroid向けに」）**
   - M1 の Wine は自前ソースビルドではなく、**既存の ARM64 WoW64 ビルドを土台に
     Android 適応する**方針に変更。本家 11.0 のソースビルドは後段に回す。
-  - 候補1（本命）: **xow64-wine**（ar37-rs）— Wine-WoW64 **10.12** + Box64 を
-    Termux aarch64 **glibc**/proot 向けにプリビルドした配布物。非root Android
+  - 候補1（本命）: **xow64-wine**（ar37-rs）— Wine-WoW64 **10.12** を
+    Termux aarch64 **glibc**/proot 環境向けにプリビルドした配布物。非root Android
     での実績があり、本プロジェクトの glibc rootfs 方式と一致する。
     ソース: https://github.com/ar37-rs/xow64-wine
+  - **訂正（2026-12-10、INSPECTION.md 実測）**: xow64 の Wine 本体は **ARM64
+    ビルドではない**。bin/wine・wineserver・ntdll.so は全て **x86-64 ELF** で、
+    Box64 の下で丸ごと動く方式（Winlator クラシックと同型）。aarch64 なのは
+    Termux ホスト側プレフィックスだけ。また **Box64 本体は同梱されていない**
+    ため、うちの rootfs が Box64 v0.4.4（aarch64）＋ x86_64 glibc ユーザーランド
+    （winex11.so 用の libX11/libXext 等、または Box64 wrapped libs）を供給する。
   - 候補1の部品供給元: **airidosas252/Wine-Builds**（xow64 がクレジットする
     WoW64 ビルド群）。
   - 候補2: **GameNative/proton-wine**（ARM64EC、Proton 11.0-2）。FEX 経路を
@@ -59,6 +65,14 @@
     - ランナーB: **proton-wine 11.0-3 ARM64EC**（GameNative、2026-12-08 ビルド
       `proton-11.0-3-20261208`）。資産 `proton-11.0-3-arm64ec.wcp`（約94MB）
       を取得済み。ARM64EC 経路は FEX と組にする。
+    - **制約（2026-12-10、INSPECTION.md 実測）**: この .wcp は **bionic ビルド**
+      （インタプリタ /system/bin/linker64、RUNPATH は Termux パス固定、
+      profile.json 自身が "bionic… Needs a fresh arm64ec container" と明記）。
+      **glibc proot rootfs の中では動かせない**。ランナーBは GameNative 方式の
+      「アプリ（bionic）側から Android リンカで起動し、rootfs はファイル置き場」
+      という分離設計が前提になる。加えて libX11/libXext/libandroid-sysvshm
+      （bionic）が同梱されておらず別途調達が必要。→ M1 はランナーA を先行し、
+      ランナーBは分離起動の設計込みで後半に回す。
 
 ## 2. Box64
 
@@ -180,7 +194,7 @@
 
 | 部品 | ピン | リリース日 | 入手元 | ライセンス | 備考 |
 |---|---|---|---|---|---|
-| Wine | **2ランナー併用**（2026-12-10決定）: A= **xow64-wine 10.12-staging**（WoW64+Box64） / B= **proton-wine 11.0-3 ARM64EC**（+FEX） | A: — / B: 2026-12-08 | github.com/ar37-rs/xow64-wine / github.com/GameNative/proton-wine | LGPL-2.1+ | 既存ARM64ビルドをAndroid適応。本家11.0ソースビルドは後段 |
+| Wine | **2ランナー併用**（2026-12-10決定）: A= **xow64-wine 10.12-staging**（**x86_64 Wine** を Box64 で実行） / B= **proton-wine 11.0-3 ARM64EC**（bionic、分離起動） | A: — / B: 2026-12-08 | github.com/ar37-rs/xow64-wine / github.com/GameNative/proton-wine | LGPL-2.1+ | AがM1先行。Bはbionic側起動の設計が前提。本家11.0ソースビルドは後段 |
 | Box64 | **v0.4.4** | 2026-08-02 | github.com/ptitSeb/box64 | MIT | SD8Gen3プロファイルでビルド。Winlator 11.2 同梱＝実戦検証済み |
 | DXVK | **3.2** | 2026-11-26 | github.com/doitsujin/dxvk | zlib系（要再確認） | 本線のD3D11経路。VRAM退避改善が8GB機向き |
 | VKD3D-Proton | **3.2** | 2026-12-04 | github.com/HansKristian-Work/vkd3d-proton | LGPL-2.1+ | D3D12保険専用。M1主経路には入れない |
