@@ -57,3 +57,25 @@
 - ビルド：ユーザーのPC（WSL2/Docker想定）＋このVMのツールチェーン
 - 実機検証：Galaxy S24（adb、PC経由）
 - 作業場所：~/workspace/winlayer/
+
+## ランナーB（Proton ARM64EC）の分離起動設計（2026-12-10、INSPECTION.md 実測に基づく）
+- 実体: GameNative/proton-wine 11.0-3 の .wcp は tar.zst。profile.json 自身が
+  「(bionic) SDK 28 + 16KB pages、fresh arm64ec container が必要」と明記。
+  バイナリは aarch64 ELF、インタプリタ /system/bin/linker64、RUNPATH は
+  /data/data/com.termux/files/usr/lib に固定。→ **glibc proot の中では動かさない**。
+- 起動モデル: ホストアプリ（bionic 側）が Android リンカ経由で直接起動する。
+  - RUNPATH 問題は起動時 LD_LIBRARY_PATH（自アプリのライブラリ配置先）で上書きする
+    （DT_RUNPATH より LD_LIBRARY_PATH が優先される）。patchelf は最終手段。
+  - WINEPREFIX はアプリ専用ストレージ内の containers/<game>/ に置く。
+  - 描画はランナーAと共通のサーフェス（X/Wayland）＋ホスト側 AdrenoTools の
+    Purple Turnip ICD を VK_ICD_FILENAMES で指す。
+  - x86_64 PE の実行は ARM64EC スタック側（xtajit64.dll 同梱を確認）が担う。
+    FEX との役割分担は実機検証で決める。
+- 不足部品（.wcp に同梱なし、別途調達）: libX11.so / libXext.so /
+  libandroid-sysvshm.so（いずれも bionic 版）。GameNative 系 OSS リポジトリ
+  からのビルド or 自前ビルドで用意する。
+- prefixPack.txz は .wine テンプレート（AppleDouble ._ ファイルでシンボリック
+  リンクを表現）→ 展開時にリンクを復元する専用処理が要る。
+- メモリガバナーはホスト側で全ゲストプロセスを見るため、ランナーBのプロセスも
+  そのまま統制下に入る（分離起動でも設計は壊れない）。
+- 実施時期: M1 後半（ランナーA の実機起動が通った後）。
