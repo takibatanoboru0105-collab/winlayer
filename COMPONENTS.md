@@ -37,6 +37,19 @@
     Android 対応には bionic/glibc 適応パッチが必須で、M1 では
     (a) 本家 11.0 ソース＋自前パッチ、(b) GameNative の proton-wine ビルドを
     参照実装として比較、の二段構えが現実的。
+- **方針変更（2026-12-10、ユーザー指示「Arm64向けのやつを探してAndroid向けに」）**
+  - M1 の Wine は自前ソースビルドではなく、**既存の ARM64 WoW64 ビルドを土台に
+    Android 適応する**方針に変更。本家 11.0 のソースビルドは後段に回す。
+  - 候補1（本命）: **xow64-wine**（ar37-rs）— Wine-WoW64 **10.12** + Box64 を
+    Termux aarch64 **glibc**/proot 向けにプリビルドした配布物。非root Android
+    での実績があり、本プロジェクトの glibc rootfs 方式と一致する。
+    ソース: https://github.com/ar37-rs/xow64-wine
+  - 候補1の部品供給元: **airidosas252/Wine-Builds**（xow64 がクレジットする
+    WoW64 ビルド群）。
+  - 候補2: **GameNative/proton-wine**（ARM64EC、Proton 11.0-2）。FEX 経路を
+    採る場合の土台。ntsync-android 同梱。
+  - 適応作業の実体: rootfs への配置・プレフィックス構成・DXVK/ドライバ配線・
+    メモリガバナー配下への組み込み（＝本プロジェクトの自作部分）。
 
 ## 2. Box64
 
@@ -113,6 +126,21 @@
     glibc 版が必要（例: Banners-Turnip の "Linux" ZIP は glibc ICD で
     glibc 2.38+ を要求）。→ 自前ビルドパイプラインで Mesa ソースから
     glibc 向け Turnip をビルドするのが本線、bionic ZIP は比較・切り分け用。
+- **方針追加（2026-12-10、ユーザーが見つけた Purple Turnip を採用検討）**
+  - **MrPurple666/purple-turnip**: Mesa 開発系ベースの Turnip フォーク。
+    Unified ビルド（A6XX/A7XX/A8XX 統合）、Android 11+、AdrenoTools 形式
+    （.adpkg）で配布。ソース: https://github.com/MrPurple666/purple-turnip/releases
+  - ユーザー提示の **T24 "toasted"**（.adpkg）: Driver 26.0.0-devel、
+    Vulkan 1.4.335。リリースノート上 T24 は「A8XX 主眼、A6XX/A7XX も使用可」。
+  - 最新は **T-30**（26.3.0-devel、Vulkan 1.4.359）: 「A6XX/A7XX サポート修正」
+    「大幅に安定化」を明記。S24（A750）では T24-toasted と T-30 の A/B が必要。
+  - **アーキテクチャ上の解決**: .adpkg ドライバはホスト側アプリが AdrenoTools
+    経由でロードし、ゲストはアプリが差し込む Vulkan ICD 経由で到達する
+    （Winlator/GameNative と同じ方式）。つまりドライバは rootfs の glibc と
+    リンクしないため、**glibc rootfs でも .adpkg ドライバが使える**。
+    上記「glibc 版が必要」の注意は、ドライバをゲスト内でロードする方式に
+    限った話になる。本プロジェクトはホスト側ロード方式を採るため、
+    Purple Turnip を主候補に格上げ。自前 glibc ビルドはフォールバックに残す。
 
 ## 6. glibc rootfs ベースの選択肢
 
@@ -139,11 +167,11 @@
 
 | 部品 | ピン | リリース日 | 入手元 | ライセンス | 備考 |
 |---|---|---|---|---|---|
-| Wine | **11.0**（本家ソース） | 2026-01-13 | winehq.org | LGPL-2.1+ | 新WoW64完成版。Android適応パッチは自前作業。参照実装: GameNative/proton-wine Proton 11.0-2（2026-11-10ビルド） |
+| Wine | **xow64-wine の Wine 10.12 WoW64（ARM64/glibc）**（2026-12-10方針変更） | — | github.com/ar37-rs/xow64-wine | LGPL-2.1+ | 既存ARM64ビルドをAndroid適応するのがM1本線。候補2: GameNative/proton-wine（ARM64EC）。本家11.0ソースビルドは後段 |
 | Box64 | **v0.4.4** | 2026-08-02 | github.com/ptitSeb/box64 | MIT | SD8Gen3プロファイルでビルド。Winlator 11.2 同梱＝実戦検証済み |
 | DXVK | **3.2** | 2026-11-26 | github.com/doitsujin/dxvk | zlib系（要再確認） | 本線のD3D11経路。VRAM退避改善が8GB機向き |
 | VKD3D-Proton | **3.2** | 2026-12-04 | github.com/HansKristian-Work/vkd3d-proton | LGPL-2.1+ | D3D12保険専用。M1主経路には入れない |
-| Mesa (Turnip) | **26.3.1**（ソースから自前ビルド、glibc/aarch64） | 2026-11-18 | mesa3d.org / freedesktop GitLab | MIT | A750は上流標準対応。比較用: K11MCH1 v26.0.0 R8 / StevenMXZ v27.0.0-R3（いずれもbionic ZIP） |
+| Mesa (Turnip) | **Purple Turnip T24-toasted（.adpkg）**、比較候補 T-30（2026-12-10方針追加） | — | github.com/MrPurple666/purple-turnip | MIT（Mesa） | ホスト側AdrenoToolsロード方式ならglibc rootfsでも使用可。フォールバック: Mesa 26.3.1 自前glibcビルド |
 | rootfs | **Ubuntu 24.04 LTS arm64 minbase** | — | ubuntu.com / debootstrap | 各パッケージ準拠 | glibc 2.39。Focal(2.31)はTurnip現行ビルドの要求に不足する恐れ |
 
 ### 未検証・次の確認事項
