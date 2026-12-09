@@ -50,6 +50,15 @@
     採る場合の土台。ntsync-android 同梱。
   - 適応作業の実体: rootfs への配置・プレフィックス構成・DXVK/ドライバ配線・
     メモリガバナー配下への組み込み（＝本プロジェクトの自作部分）。
+  - **決定（2026-12-10、ユーザー）: 2ランナー併用**。ランチャー側でゲーム毎に
+    選択できる構成にする（WEmu/GameNative と同じ発想）。
+    - ランナーA: **xow64-wine 10.12-staging**（WoW64 + Box64 経路）。
+      資産 `xow64-wine-10.12-staging.tar.xz`（約89MB）＋ `xow64_drivers.tar.xz`
+      ＋ `xow64_wine_patch.tar.xz` を取得済み。リンク先は Termux glibc 2.39 で、
+      Ubuntu 24.04 の glibc 2.39 と一致するのが好材料。
+    - ランナーB: **proton-wine 11.0-3 ARM64EC**（GameNative、2026-12-08 ビルド
+      `proton-11.0-3-20261208`）。資産 `proton-11.0-3-arm64ec.wcp`（約94MB）
+      を取得済み。ARM64EC 経路は FEX と組にする。
 
 ## 2. Box64
 
@@ -141,6 +150,10 @@
     上記「glibc 版が必要」の注意は、ドライバをゲスト内でロードする方式に
     限った話になる。本プロジェクトはホスト側ロード方式を採るため、
     Purple Turnip を主候補に格上げ。自前 glibc ビルドはフォールバックに残す。
+  - **決定（2026-12-10、ユーザー）**: 主ドライバは **T-30** に確定
+    （リリース `vturnip_mrpurple_T30-toasted.adpkg`、資産
+    `turnip_mrpurple_T30-toasted.adpkg.zip` 約3MB を取得済み）。
+    T24-toasted は比較・フォールバック用に温存。
 
 ## 6. glibc rootfs ベースの選択肢
 
@@ -167,11 +180,11 @@
 
 | 部品 | ピン | リリース日 | 入手元 | ライセンス | 備考 |
 |---|---|---|---|---|---|
-| Wine | **xow64-wine の Wine 10.12 WoW64（ARM64/glibc）**（2026-12-10方針変更） | — | github.com/ar37-rs/xow64-wine | LGPL-2.1+ | 既存ARM64ビルドをAndroid適応するのがM1本線。候補2: GameNative/proton-wine（ARM64EC）。本家11.0ソースビルドは後段 |
+| Wine | **2ランナー併用**（2026-12-10決定）: A= **xow64-wine 10.12-staging**（WoW64+Box64） / B= **proton-wine 11.0-3 ARM64EC**（+FEX） | A: — / B: 2026-12-08 | github.com/ar37-rs/xow64-wine / github.com/GameNative/proton-wine | LGPL-2.1+ | 既存ARM64ビルドをAndroid適応。本家11.0ソースビルドは後段 |
 | Box64 | **v0.4.4** | 2026-08-02 | github.com/ptitSeb/box64 | MIT | SD8Gen3プロファイルでビルド。Winlator 11.2 同梱＝実戦検証済み |
 | DXVK | **3.2** | 2026-11-26 | github.com/doitsujin/dxvk | zlib系（要再確認） | 本線のD3D11経路。VRAM退避改善が8GB機向き |
 | VKD3D-Proton | **3.2** | 2026-12-04 | github.com/HansKristian-Work/vkd3d-proton | LGPL-2.1+ | D3D12保険専用。M1主経路には入れない |
-| Mesa (Turnip) | **Purple Turnip T24-toasted（.adpkg）**、比較候補 T-30（2026-12-10方針追加） | — | github.com/MrPurple666/purple-turnip | MIT（Mesa） | ホスト側AdrenoToolsロード方式ならglibc rootfsでも使用可。フォールバック: Mesa 26.3.1 自前glibcビルド |
+| Mesa (Turnip) | **Purple Turnip T-30（.adpkg）**（2026-12-10決定） | — | github.com/MrPurple666/purple-turnip | MIT（Mesa） | ホスト側AdrenoToolsロード方式。T24-toastedは比較用。フォールバック: Mesa 26.3.1 自前glibcビルド |
 | rootfs | **Ubuntu 24.04 LTS arm64 minbase** | — | ubuntu.com / debootstrap | 各パッケージ準拠 | glibc 2.39。Focal(2.31)はTurnip現行ビルドの要求に不足する恐れ |
 
 ### 未検証・次の確認事項
