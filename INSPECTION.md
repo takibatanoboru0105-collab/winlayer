@@ -182,3 +182,9 @@
     ローダを dlopen する作りなので、実行環境の環境変数で Vulkan
     ローダ/ICD の場所を明示する（VK_ICD_FILENAMES、WINEDLLPATH、
     LD_LIBRARY_PATH 系）。rootfs ビルドスクリプトに初期値として焼く。
+
+## Device runtime findings (2026-12-10, Galaxy S24 / adb shell)
+
+- Rootfs runs on device via Termux proot 5.1.107 (bionic .deb + libtalloc + libandroid-shmem, PROOT_LOADER env). Use `proot -r` (this build's `-R` silently ignores the rootfs) and pass NO `-q` (breaks native exec); launch box64 explicitly as the initial program — box64's own execve interception then handles wine's nested loader exec (the bare loader-trick fails with "could not exec the wine loader" because /proc/self/exe is ld.so).
+- xow64 wineserver has the Termux tmp path compiled in (`/data/data/com.termux/files/usr/tmp`, format `%s/.wine-%u`); the rootfs must contain that directory (created in the device tree).
+- HARD LIMIT: the adb `shell` SELinux domain cannot bind filesystem unix sockets anywhere (verified with guest perl, with and without proot, EACCES). wineserver therefore cannot finish starting under adb shell. App processes (untrusted_app, own data dir) can — full wineboot verification must happen inside the harness app (M1-5). Verified from shell so far: box64 runs, wine starts, prefix dir is created, wineserver starts up to the bind call.

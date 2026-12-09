@@ -10,3 +10,7 @@ out/
 games/
 # local
 .DS_Store
+
+harness/assets/rootfs.tar.gz
+harness/build/
+tools/
