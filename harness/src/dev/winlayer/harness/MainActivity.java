@@ -359,6 +359,7 @@ public class MainActivity extends Activity {
             log("PUKEY_CHECK have=" + havePukey);
             List<String> ncmd;
             if (havePukey) {
+                installTurnip(rootfs);
                 installDxvk(rootfs);
                 ncmd = wineCmd(hostbin, rootfs,
                         "explorer", "/desktop=WL,1280x720",
@@ -368,10 +369,9 @@ public class MainActivity extends Activity {
                                 + " -dx11 -fullscreen -ResX=1280 -ResY=720");
                 int at = ncmd.indexOf("/usr/local/bin/box64");
                 ncmd.add(at, "DISPLAY=:0");
-                ncmd.add(at, "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.aarch64.json"
-                        + ":/usr/share/vulkan/icd.d/lvp_icd.x86_64.json");
+                ncmd.add(at, "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json");
                 ncmd.add(at, "DXVK_LOG_LEVEL=info");
-                ncmd.add(at, "VK_LOADER_DEBUG=error");
+                ncmd.add(at, "VK_LOADER_DEBUG=all");
                 ncmd.add(at, "WINEDLLOVERRIDES=mscoree=d;mshtml=d;d3d11=n,b;dxgi=n,b;d3d10core=n,b");
                 log("PUKEY_SESSION_STARTED");
             } else {
@@ -443,6 +443,36 @@ public class MainActivity extends Activity {
             log("GDRIVE_MAPPED");
         } catch (Exception e) {
             log("DXVK_INSTALL_ERROR " + e);
+        }
+    }
+
+    /** Stage a self-built Turnip (freedreno/KGSL) ICD from the external
+     *  files dir into the guest rootfs, replacing Ubuntu's Mesa 24.0.5
+     *  freedreno which cannot see the Adreno 750. */
+    private void installTurnip(File rootfs) {
+        try {
+            File ext = getExternalFilesDir(null);
+            if (ext == null) return;
+            File so = new File(ext, "turnip.so");
+            File json = new File(ext, "turnip.json");
+            if (!so.exists()) { log("TURNIP_NOT_STAGED"); return; }
+            File dstSo = new File(rootfs,
+                    "usr/lib/aarch64-linux-gnu/libvulkan_freedreno.so");
+            try (InputStream in = new java.io.FileInputStream(so);
+                 OutputStream os = new FileOutputStream(dstSo)) {
+                copy(in, os);
+            }
+            if (json.exists()) {
+                File dstJson = new File(rootfs,
+                        "usr/share/vulkan/icd.d/freedreno_icd.aarch64.json");
+                try (InputStream in = new java.io.FileInputStream(json);
+                     OutputStream os = new FileOutputStream(dstJson)) {
+                    copy(in, os);
+                }
+            }
+            log("TURNIP_INSTALLED bytes=" + so.length());
+        } catch (Exception e) {
+            log("TURNIP_INSTALL_ERROR " + e);
         }
     }
 

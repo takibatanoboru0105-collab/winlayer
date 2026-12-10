@@ -169,6 +169,19 @@
     `turnip_mrpurple_T30-toasted.adpkg.zip` 約3MB を取得済み）。
     T24-toasted は比較・フォールバック用に温存。
 
+- **実機検証済み（2026-12-11）: 自前 glibc Turnip が本命に確定**
+  - Mesa **25.2.6** を `-Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl`
+    で aarch64 glibc 向けクロスビルド（`build/build-turnip.sh` +
+    `build/prep-sysroot.py`）。ゲスト rootfs 内で `/dev/kgsl-3d0`
+    （crw-rw-rw-、gpu_device）を直接開き、DXVK ログに
+    `Found device: Turnip Adreno (TM) 750 (turnip Mesa driver 25.2.6)`。
+    PUKEY が実GPU描画で言語選択の先（警告画面）まで進行。
+  - Ubuntu noble の mesa-vulkan-drivers 24.0.5 同梱 freedreno は
+    「Failed to detect any valid GPUs」で使用不可（KGSL 非対応＋A750 未対応）。
+  - ホスト側 Purple Turnip + Vortek 中継は不要になった（フォールバックに降格）。
+  - 残課題: イントロムービーが H.264 デコーダ不足で黒画面のまま
+    （GStreamer プラグイン追加が必要）。DXVK 3.2 への復帰が可能になった。
+
 ## 6. glibc rootfs ベースの選択肢
 
 - **Winlator クラシック**: Ubuntu RootFs（**Focal Fossa / 20.04**）を公式に採用

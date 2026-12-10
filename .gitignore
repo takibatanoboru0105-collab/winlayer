@@ -16,3 +16,12 @@ harness/build/
 tools/
 harness/*.idsig
 build/__pycache__/
+build/*.deb
+build/*.gz
+build/sysroot/
+build/mesa-*/
+build/mesa-build/
+build/hosttools/
+build/glslang/
+build/*.log
+build/cross-aarch64.txt
