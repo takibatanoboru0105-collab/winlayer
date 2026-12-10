@@ -12,7 +12,10 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -53,6 +56,9 @@ public class MainActivity extends Activity {
     private Button altBtn;
     private Button rightBtn;
     private long lastMoveSent;
+    private GamepadView gamepadView;
+    private File padStateFile;
+    private int padPacket;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -64,8 +70,15 @@ public class MainActivity extends Activity {
         screenView.setBackgroundColor(0xFF101010);
         screenView.setScaleType(ImageView.ScaleType.FIT_CENTER);
         screenView.setOnTouchListener(this::onScreenTouch);
-        root.addView(screenView, new LinearLayout.LayoutParams(
+        FrameLayout stage = new FrameLayout(this);
+        stage.addView(screenView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        gamepadView = new GamepadView(this);
+        stage.addView(gamepadView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(stage, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 3.0f));
+        padStateFile = new File(getFilesDir(), "rootfs/root/xinput.state");
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
@@ -77,6 +90,9 @@ public class MainActivity extends Activity {
             rightClickArmed = !rightClickArmed;
             rightBtn.setText(rightClickArmed ? "右クリック●" : "右クリック");
         });
+        Button padBtn = barButton(bar, "パッド");
+        padBtn.setOnClickListener(v -> gamepadView.setVisibility(
+                gamepadView.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         Button logBtn = barButton(bar, "ログ");
         logBtn.setOnClickListener(v -> logView.setVisibility(
                 logView.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
@@ -362,6 +378,8 @@ public class MainActivity extends Activity {
                 installGst(rootfs);
                 installTurnip(rootfs);
                 installDxvk(rootfs);
+                installDxvkStaged(rootfs);
+                installXinputStaged(rootfs);
                 ncmd = wineCmd(hostbin, rootfs,
                         "explorer", "/desktop=WL,1280x720",
                         "cmd", "/c",
@@ -375,7 +393,7 @@ public class MainActivity extends Activity {
                 ncmd.add(at, "GST_PLUGIN_PATH=/usr/lib/aarch64-linux-gnu/gstreamer-1.0");
                 ncmd.add(at, "GST_REGISTRY=/root/gst-registry.bin");
                 ncmd.add(at, "VK_LOADER_DEBUG=all");
-                ncmd.add(at, "WINEDLLOVERRIDES=mscoree=d;mshtml=d;d3d11=n,b;dxgi=n,b;d3d10core=n,b");
+                ncmd.add(at, "WINEDLLOVERRIDES=mscoree=d;mshtml=d;d3d11=n,b;dxgi=n,b;d3d10core=n,b;xinput1_3=n,b;xinput1_4=n,b;xinput9_1_0=n,b");
                 log("PUKEY_SESSION_STARTED");
             } else {
                 ncmd = wineCmd(hostbin, rootfs,
@@ -502,6 +520,199 @@ public class MainActivity extends Activity {
             log("GST_INSTALLED bytes=" + staged.length());
         } catch (Exception e) {
             log("GST_INSTALL_ERROR " + e);
+        }
+    }
+
+    /** Override DXVK DLLs in the prefix from ext/dxvk.tar when staged
+     *  (e.g. DXVK 3.2 test builds). Extracted after installDxvk. */
+    private void installDxvkStaged(File rootfs) {
+        try {
+            File ext = getExternalFilesDir(null);
+            if (ext == null) return;
+            File staged = new File(ext, "dxvk.tar");
+            if (!staged.exists()) { log("DXVK_STAGED_NONE"); return; }
+            File dst = new File(rootfs, "root/.wine/drive_c/windows/system32");
+            mkdirs(dst);
+            try (InputStream in = new java.io.FileInputStream(staged)) {
+                extractTar(in, dst);
+            }
+            log("DXVK_STAGED_INSTALLED bytes=" + staged.length());
+        } catch (Exception e) {
+            log("DXVK_STAGED_ERROR " + e);
+        }
+    }
+
+    /** Install the virtual XInput DLLs from ext/xinput.tar into the
+     *  prefix system32 (xinput1_3/1_4/9_1_0, native override). */
+    private void installXinputStaged(File rootfs) {
+        try {
+            File ext = getExternalFilesDir(null);
+            if (ext == null) return;
+            File staged = new File(ext, "xinput.tar");
+            if (!staged.exists()) { log("XINPUT_DLL_NOT_STAGED"); return; }
+            File dst = new File(rootfs, "root/.wine/drive_c/windows/system32");
+            mkdirs(dst);
+            try (InputStream in = new java.io.FileInputStream(staged)) {
+                extractTar(in, dst);
+            }
+            // Neutral state file so the controller reads as connected.
+            writePadState(0, 0, 0, 0, 0, 0, 0);
+            log("XINPUT_DLL_INSTALLED bytes=" + staged.length());
+        } catch (Exception e) {
+            log("XINPUT_DLL_ERROR " + e);
+        }
+    }
+
+    /** Write the 16-byte virtual controller state the XInput DLL polls. */
+    synchronized void writePadState(int buttons, int lt, int rt,
+                                    int lx, int ly, int rx, int ry) {
+        try {
+            if (padStateFile == null) return;
+            mkdirs(padStateFile.getParentFile());
+            java.nio.ByteBuffer bb = java.nio.ByteBuffer.allocate(16)
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            bb.putInt(++padPacket);
+            bb.putShort((short) buttons);
+            bb.put((byte) lt); bb.put((byte) rt);
+            bb.putShort((short) lx); bb.putShort((short) ly);
+            bb.putShort((short) rx); bb.putShort((short) ry);
+            java.nio.file.Files.write(padStateFile.toPath(), bb.array());
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Touch gamepad overlay feeding the virtual XInput controller. */
+    class GamepadView extends View {
+        // XInput button bits
+        static final int DPAD_UP = 0x0001, DPAD_DOWN = 0x0002,
+                DPAD_LEFT = 0x0004, DPAD_RIGHT = 0x0008,
+                START = 0x0010, BACK = 0x0020, LTHUMB = 0x0040,
+                RTHUMB = 0x0080, LB = 0x0100, RB = 0x0200,
+                A = 0x1000, B = 0x2000, X = 0x4000, Y = 0x8000;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final java.util.Map<Integer, Integer> pointerBtn =
+                new java.util.HashMap<>();
+        private int leftPointer = -1, rightPointer = -1;
+        private float lx, ly, rx, ry; // -1..1
+
+        GamepadView(android.content.Context c) { super(c); }
+
+        private float unit() { return Math.min(getWidth(), getHeight()); }
+        private float[] stickL() { return new float[]{getWidth() * 0.14f, getHeight() * 0.66f}; }
+        private float[] stickR() { return new float[]{getWidth() * 0.86f, getHeight() * 0.66f}; }
+
+        // {cx, cy, r, bit or -1 for LT, -2 for RT, labelIdx}
+        private Object[][] buttons() {
+            float w = getWidth(), h = getHeight(), u = unit();
+            float ax = w * 0.86f, ay = h * 0.34f, d = u * 0.115f, r = u * 0.062f;
+            float dx = w * 0.14f, dy = h * 0.34f;
+            return new Object[][]{
+                {ax, ay - d, r, Y, "Y"}, {ax, ay + d, r, A, "A"},
+                {ax - d, ay, r, X, "X"}, {ax + d, ay, r, B, "B"},
+                {dx, dy - d, r, DPAD_UP, "▲"}, {dx, dy + d, r, DPAD_DOWN, "▼"},
+                {dx - d, dy, r, DPAD_LEFT, "◀"}, {dx + d, dy, r, DPAD_RIGHT, "▶"},
+                {w * 0.21f, h * 0.07f, r, LB, "LB"}, {w * 0.08f, h * 0.07f, r, -1, "LT"},
+                {w * 0.79f, h * 0.07f, r, RB, "RB"}, {w * 0.92f, h * 0.07f, r, -2, "RT"},
+                {w * 0.44f, h * 0.08f, r * 0.8f, BACK, "Bk"},
+                {w * 0.56f, h * 0.08f, r * 0.8f, START, "St"},
+                {w * 0.27f, h * 0.88f, r * 0.8f, LTHUMB, "L3"},
+                {w * 0.73f, h * 0.88f, r * 0.8f, RTHUMB, "R3"},
+            };
+        }
+
+        @Override protected void onDraw(Canvas cv) {
+            float u = unit();
+            paint.setStyle(Paint.Style.FILL);
+            for (Object[] b : buttons()) {
+                float cx = (Float) b[0], cy = (Float) b[1], r = (Float) b[2];
+                int bit = (Integer) b[3];
+                boolean on = pointerBtn.containsValue(bit);
+                paint.setColor(on ? 0xAA4FC3F7 : 0x55333333);
+                cv.drawCircle(cx, cy, r, paint);
+                paint.setColor(0xCCFFFFFF);
+                paint.setTextAlign(Paint.Align.CENTER);
+                paint.setTextSize(r * 0.72f);
+                cv.drawText((String) b[4], cx, cy + r * 0.26f, paint);
+            }
+            drawStick(cv, stickL(), lx, ly, u);
+            drawStick(cv, stickR(), rx, ry, u);
+        }
+
+        private void drawStick(Canvas cv, float[] c, float x, float y, float u) {
+            paint.setColor(0x55333333);
+            cv.drawCircle(c[0], c[1], u * 0.15f, paint);
+            paint.setColor(0xAA888888);
+            cv.drawCircle(c[0] + x * u * 0.09f, c[1] - y * u * 0.09f, u * 0.065f, paint);
+        }
+
+        private void pushState() {
+            int buttons = 0, lt = 0, rt = 0;
+            for (int bit : pointerBtn.values()) {
+                if (bit == -1) lt = 255;
+                else if (bit == -2) rt = 255;
+                else buttons |= bit;
+            }
+            writePadState(buttons, lt, rt,
+                    (int) (lx * 32767), (int) (ly * 32767),
+                    (int) (rx * 32767), (int) (ry * 32767));
+            invalidate();
+        }
+
+        private void updateStick(boolean left, float px, float py) {
+            float[] c = left ? stickL() : stickR();
+            float range = unit() * 0.15f;
+            float dx = (px - c[0]) / range, dy = (c[1] - py) / range;
+            float len = (float) Math.hypot(dx, dy);
+            if (len > 1f) { dx /= len; dy /= len; }
+            if (left) { lx = dx; ly = dy; } else { rx = dx; ry = dy; }
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            int action = e.getActionMasked();
+            int idx = e.getActionIndex();
+            int pid = e.getPointerId(idx);
+            float px = e.getX(idx), py = e.getY(idx);
+            switch (action) {
+                case MotionEvent.ACTION_DOWN:
+                case MotionEvent.ACTION_POINTER_DOWN: {
+                    float[] cl = stickL(), cr = stickR();
+                    float sr = unit() * 0.19f;
+                    if (Math.hypot(px - cl[0], py - cl[1]) < sr && leftPointer < 0) {
+                        leftPointer = pid; updateStick(true, px, py);
+                    } else if (Math.hypot(px - cr[0], py - cr[1]) < sr && rightPointer < 0) {
+                        rightPointer = pid; updateStick(false, px, py);
+                    } else {
+                        for (Object[] b : buttons()) {
+                            float cx = (Float) b[0], cy = (Float) b[1], r = (Float) b[2];
+                            if (Math.hypot(px - cx, py - cy) < r * 1.25f) {
+                                pointerBtn.put(pid, (Integer) b[3]);
+                                break;
+                            }
+                        }
+                    }
+                    pushState();
+                    return true;
+                }
+                case MotionEvent.ACTION_MOVE: {
+                    for (int i = 0; i < e.getPointerCount(); i++) {
+                        int id = e.getPointerId(i);
+                        if (id == leftPointer) updateStick(true, e.getX(i), e.getY(i));
+                        if (id == rightPointer) updateStick(false, e.getX(i), e.getY(i));
+                    }
+                    pushState();
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_POINTER_UP:
+                case MotionEvent.ACTION_CANCEL: {
+                    if (pid == leftPointer) { leftPointer = -1; lx = 0; ly = 0; }
+                    if (pid == rightPointer) { rightPointer = -1; rx = 0; ry = 0; }
+                    pointerBtn.remove(pid);
+                    pushState();
+                    return true;
+                }
+            }
+            return true;
         }
     }
 
