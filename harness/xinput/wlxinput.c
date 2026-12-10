@@ -55,8 +55,9 @@ struct wl_state {
     int16_t lx, ly, rx, ry;
 };
 
+static void wl_log(const char *msg);
 static int read_state(struct wl_state *out) {
-    HANDLE h = CreateFileA("Z:\\root\\xinput.state", GENERIC_READ,
+    HANDLE h = CreateFileA("C:\\windows\\temp\\xinput.state", GENERIC_READ,
                            FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) return 0;
@@ -67,6 +68,8 @@ static int read_state(struct wl_state *out) {
 }
 
 DWORD WINAPI XInputGetState(DWORD dwUserIndex, XINPUT_STATE *pState) {
+    static int logged = 0;
+    if (!logged) { logged = 1; wl_log("XInputGetState called\n"); }
     if (dwUserIndex != 0) return ERROR_DEVICE_NOT_CONNECTED;
     struct wl_state s;
     memset(&s, 0, sizeof(s));
@@ -156,7 +159,18 @@ DWORD WINAPI XInputGetCapabilitiesEx(DWORD a, DWORD dwUserIndex, DWORD dwFlags,
     return XInputGetCapabilities(dwUserIndex, dwFlags, pCapabilities);
 }
 
+static void wl_log(const char *msg) {
+    HANDLE h = CreateFileA("C:\\windows\\temp\\xinput.log", FILE_APPEND_DATA,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return;
+    DWORD w = 0;
+    WriteFile(h, msg, (DWORD)strlen(msg), &w, NULL);
+    CloseHandle(h);
+}
+
 BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
-    (void)hinst; (void)reason; (void)reserved;
+    (void)hinst; (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH) wl_log("wlxinput loaded\n");
     return TRUE;
 }

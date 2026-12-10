@@ -78,7 +78,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(stage, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 3.0f));
-        padStateFile = new File(getFilesDir(), "rootfs/root/xinput.state");
+        padStateFile = new File(getFilesDir(), "rootfs/root/.wine/drive_c/windows/temp/xinput.state");
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
