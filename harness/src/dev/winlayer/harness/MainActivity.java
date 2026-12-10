@@ -380,20 +380,24 @@ public class MainActivity extends Activity {
                 installDxvk(rootfs);
                 installDxvkStaged(rootfs);
                 installXinputStaged(rootfs);
+                boolean useD3d12 = installVkd3dStaged(rootfs);
+                log("RENDER_PATH " + (useD3d12 ? "d3d12/vkd3d" : "d3d11/dxvk"));
                 ncmd = wineCmd(hostbin, rootfs,
                         "explorer", "/desktop=WL,1280x720",
                         "cmd", "/c",
                         "cd /d G:\\PUKEY_GODDESS_SHOT_TRICK\\PUKEY_GODDESS_SHOT_TRICK"
                                 + "\\Binaries\\Win64 && PUKEY_GODDESS_SHOT_TRICK-Win64-Shipping.exe"
-                                + " -dx11 -fullscreen -ResX=1280 -ResY=720");
+                                + (useD3d12 ? " -d3d12" : " -dx11")
+                                + " -fullscreen -ResX=1280 -ResY=720");
                 int at = ncmd.indexOf("/usr/local/bin/box64");
                 ncmd.add(at, "DISPLAY=:0");
                 ncmd.add(at, "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json");
                 ncmd.add(at, "DXVK_LOG_LEVEL=info");
+                ncmd.add(at, "VKD3D_DISABLE_EXTENSIONS=VK_EXT_descriptor_buffer");
                 ncmd.add(at, "GST_PLUGIN_PATH=/usr/lib/aarch64-linux-gnu/gstreamer-1.0");
                 ncmd.add(at, "GST_REGISTRY=/root/gst-registry.bin");
                 ncmd.add(at, "VK_LOADER_DEBUG=all");
-                ncmd.add(at, "WINEDLLOVERRIDES=mscoree=d;mshtml=d;d3d11=n,b;dxgi=n,b;d3d10core=n,b;xinput1_3=n,b;xinput1_4=n,b;xinput9_1_0=n,b");
+                ncmd.add(at, "WINEDLLOVERRIDES=mscoree=d;mshtml=d;d3d11=n,b;dxgi=n,b;d3d10core=n,b;xinput1_3=n,b;xinput1_4=n,b;xinput9_1_0=n,b;d3d12=n,b;d3d12core=n,b");
                 log("PUKEY_SESSION_STARTED");
             } else {
                 ncmd = wineCmd(hostbin, rootfs,
@@ -713,6 +717,27 @@ public class MainActivity extends Activity {
                 }
             }
             return true;
+        }
+    }
+
+    /** Install VKD3D-Proton DLLs from ext/vkd3d.tar when staged.
+     *  Returns true when the D3D12 path should be used. */
+    private boolean installVkd3dStaged(File rootfs) {
+        try {
+            File ext = getExternalFilesDir(null);
+            if (ext == null) return false;
+            File staged = new File(ext, "vkd3d.tar");
+            if (!staged.exists()) { log("VKD3D_NOT_STAGED"); return false; }
+            File dst = new File(rootfs, "root/.wine/drive_c/windows/system32");
+            mkdirs(dst);
+            try (InputStream in = new java.io.FileInputStream(staged)) {
+                extractTar(in, dst);
+            }
+            log("VKD3D_INSTALLED bytes=" + staged.length());
+            return true;
+        } catch (Exception e) {
+            log("VKD3D_ERROR " + e);
+            return false;
         }
     }
 
