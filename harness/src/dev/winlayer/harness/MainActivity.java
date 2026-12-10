@@ -359,6 +359,7 @@ public class MainActivity extends Activity {
             log("PUKEY_CHECK have=" + havePukey);
             List<String> ncmd;
             if (havePukey) {
+                installGst(rootfs);
                 installTurnip(rootfs);
                 installDxvk(rootfs);
                 ncmd = wineCmd(hostbin, rootfs,
@@ -371,6 +372,8 @@ public class MainActivity extends Activity {
                 ncmd.add(at, "DISPLAY=:0");
                 ncmd.add(at, "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json");
                 ncmd.add(at, "DXVK_LOG_LEVEL=info");
+                ncmd.add(at, "GST_PLUGIN_PATH=/usr/lib/aarch64-linux-gnu/gstreamer-1.0");
+                ncmd.add(at, "GST_REGISTRY=/root/gst-registry.bin");
                 ncmd.add(at, "VK_LOADER_DEBUG=all");
                 ncmd.add(at, "WINEDLLOVERRIDES=mscoree=d;mshtml=d;d3d11=n,b;dxgi=n,b;d3d10core=n,b");
                 log("PUKEY_SESSION_STARTED");
@@ -473,6 +476,32 @@ public class MainActivity extends Activity {
             log("TURNIP_INSTALLED bytes=" + so.length());
         } catch (Exception e) {
             log("TURNIP_INSTALL_ERROR " + e);
+        }
+    }
+
+    /** Stage selected GStreamer libs/plugins (ext/gst.tar) into the
+     *  guest rootfs so winegstreamer can decode the intro movie
+     *  (H.264 via openh264, AAC via faad; Box64 wraps gst libs natively). */
+    private void installGst(File rootfs) {
+        try {
+            File ext = getExternalFilesDir(null);
+            if (ext == null) return;
+            File staged = new File(ext, "gst.tar");
+            if (!staged.exists()) { log("GST_NOT_STAGED"); return; }
+            File marker = new File(rootfs, ".gst-staged");
+            String want = String.valueOf(staged.length());
+            if (marker.exists()) {
+                String have = new String(java.nio.file.Files.readAllBytes(
+                        marker.toPath()), "UTF-8").trim();
+                if (want.equals(have)) { log("GST_ALREADY_INSTALLED"); return; }
+            }
+            try (InputStream in = new java.io.FileInputStream(staged)) {
+                extractTar(in, rootfs);
+            }
+            java.nio.file.Files.write(marker.toPath(), want.getBytes("UTF-8"));
+            log("GST_INSTALLED bytes=" + staged.length());
+        } catch (Exception e) {
+            log("GST_INSTALL_ERROR " + e);
         }
     }
 
