@@ -26,7 +26,7 @@ aapt2 link \
 
 echo "[2/6] javac"
 find src -name '*.java' > "$OUT/sources.txt"
-javac -source 8 -target 8 -cp "$AJAR" -d "$OUT/classes" @"$OUT/sources.txt"
+javac -encoding UTF-8 -source 8 -target 8 -cp "$AJAR" -d "$OUT/classes" @"$OUT/sources.txt"
 
 echo "[3/6] d8"
 d8 --min-api 26 --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')

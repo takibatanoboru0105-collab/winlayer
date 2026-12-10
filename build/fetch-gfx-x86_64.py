@@ -26,7 +26,7 @@ WANT = [
     "libXi", "libXcursor", "libXfixes", "libXxf86vm", "libXdamage",
     "libxshmfence", "freetype", "mesa-libGL", "mesa-libEGL", "mesa-libgbm",
     "mesa-dri-drivers", "mesa-vulkan-drivers", "libglvnd", "libglvnd-glx",
-    "libglvnd-egl", "vulkan-loader", "libdrm", "llvm-libs", "libelf",
+    "libglvnd-egl", "vulkan-loader", "libdrm", "llvm-libs", "libedit", "libelf",
     "libpciaccess", "libwayland-client", "libwayland-server", "libffi",
     "expat", "libxml2", "zlib", "libstdc++", "libgcc", "libzstd", "xz-libs",
     "spirv-tools-libs", "libX11-xcb", "bzip2-libs", "systemd-libs", "libcap",

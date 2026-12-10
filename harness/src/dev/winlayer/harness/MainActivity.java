@@ -2,10 +2,16 @@ package dev.winlayer.harness;
 
 import android.app.Activity;
 import android.graphics.Bitmap;
+import android.net.LocalSocket;
+import android.net.LocalSocketAddress;
 import android.os.Bundle;
 import android.system.Os;
 import android.text.method.ScrollingMovementMethod;
+import android.view.MotionEvent;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -27,31 +33,207 @@ import java.util.zip.GZIPInputStream;
  * All progress is logged on screen and to filesDir/last-run.log.
  */
 public class MainActivity extends Activity {
+    static final int GUEST_W = 1280;
+    static final int GUEST_H = 720;
+
     private TextView logView;
     private ImageView screenView;
+    private LinearLayout keyboardView;
     private File logFile;
     private volatile boolean sessionAlive = true;
     private Process xvfbProcess;
     private Process wineProcess;
+    private volatile XInput xinput;
+    private boolean rightClickArmed;
+    private boolean shiftArmed;
+    private boolean ctrlArmed;
+    private boolean altArmed;
+    private Button shiftBtn;
+    private Button ctrlBtn;
+    private Button altBtn;
+    private Button rightBtn;
+    private long lastMoveSent;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         screenView = new ImageView(this);
         screenView.setBackgroundColor(0xFF101010);
         screenView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        screenView.setOnTouchListener(this::onScreenTouch);
         root.addView(screenView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.2f));
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 3.0f));
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        Button kbBtn = barButton(bar, "⌨ キーボード");
+        kbBtn.setOnClickListener(v -> keyboardView.setVisibility(
+                keyboardView.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        rightBtn = barButton(bar, "右クリック");
+        rightBtn.setOnClickListener(v -> {
+            rightClickArmed = !rightClickArmed;
+            rightBtn.setText(rightClickArmed ? "右クリック●" : "右クリック");
+        });
+        Button logBtn = barButton(bar, "ログ");
+        logBtn.setOnClickListener(v -> logView.setVisibility(
+                logView.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        root.addView(bar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        keyboardView = buildKeyboard();
+        keyboardView.setVisibility(View.GONE);
+        root.addView(keyboardView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 2.2f));
+
         logView = new TextView(this);
         logView.setTextSize(11);
         logView.setMovementMethod(new ScrollingMovementMethod());
+        logView.setVisibility(View.GONE);
         root.addView(logView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
         setContentView(root);
         logFile = new File(getFilesDir(), "last-run.log");
+        logFile.delete(); // fresh log per launch; stale lines mislead debugging
         new Thread(this::runHarness, "harness").start();
+    }
+
+    private Button barButton(LinearLayout bar, String label) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setTextSize(13);
+        bar.addView(b, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        return b;
+    }
+
+    /** Touch on the guest screen -> XTEST pointer events (absolute). */
+    private boolean onScreenTouch(View v, MotionEvent e) {
+        XInput xi = xinput;
+        if (xi == null) return true;
+        float scale = Math.min((float) v.getWidth() / GUEST_W,
+                (float) v.getHeight() / GUEST_H);
+        float dispW = GUEST_W * scale;
+        float dispH = GUEST_H * scale;
+        float offX = (v.getWidth() - dispW) / 2f;
+        float offY = (v.getHeight() - dispH) / 2f;
+        int gx = Math.max(0, Math.min(GUEST_W - 1, (int) ((e.getX() - offX) / scale)));
+        int gy = Math.max(0, Math.min(GUEST_H - 1, (int) ((e.getY() - offY) / scale)));
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                log("TOUCH down guest=" + gx + "," + gy);
+                xi.motion(gx, gy);
+                xi.button(rightClickArmed ? 3 : 1, true);
+                break;
+            case MotionEvent.ACTION_MOVE: {
+                long now = System.currentTimeMillis();
+                if (now - lastMoveSent >= 40) {
+                    lastMoveSent = now;
+                    xi.motion(gx, gy);
+                }
+                break;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                xi.motion(gx, gy);
+                xi.button(rightClickArmed ? 3 : 1, false);
+                if (rightClickArmed) {
+                    rightClickArmed = false;
+                    rightBtn.setText("右クリック");
+                }
+                break;
+            default:
+                break;
+        }
+        return true;
+    }
+
+    private LinearLayout buildKeyboard() {
+        LinearLayout kb = new LinearLayout(this);
+        kb.setOrientation(LinearLayout.VERTICAL);
+        kb.setBackgroundColor(0xFF202020);
+        addKeyRow(kb, new String[][]{
+                {"Esc", "65307"}, {"1", "49"}, {"2", "50"}, {"3", "51"}, {"4", "52"},
+                {"5", "53"}, {"6", "54"}, {"7", "55"}, {"8", "56"}, {"9", "57"},
+                {"0", "48"}, {"-", "45"}, {"=", "61"}, {"⌫", "65288"}});
+        addKeyRow(kb, new String[][]{
+                {"Tab", "65289"}, {"Q", "113"}, {"W", "119"}, {"E", "101"}, {"R", "114"},
+                {"T", "116"}, {"Y", "121"}, {"U", "117"}, {"I", "105"}, {"O", "111"},
+                {"P", "112"}, {"[", "91"}, {"]", "93"}, {"⏎", "65293"}});
+        addKeyRow(kb, new String[][]{
+                {"A", "97"}, {"S", "115"}, {"D", "100"}, {"F", "102"}, {"G", "103"},
+                {"H", "104"}, {"J", "106"}, {"K", "107"}, {"L", "108"}, {";", "59"},
+                {"'", "39"}, {"\\", "92"}});
+        addKeyRow(kb, new String[][]{
+                {"Z", "122"}, {"X", "120"}, {"C", "99"}, {"V", "118"}, {"B", "98"},
+                {"N", "110"}, {"M", "109"}, {",", "44"}, {".", "46"}, {"/", "47"}});
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        shiftBtn = modButton(row, "Shift");
+        shiftBtn.setOnClickListener(v -> {
+            shiftArmed = !shiftArmed;
+            shiftBtn.setText(shiftArmed ? "Shift●" : "Shift");
+        });
+        ctrlBtn = modButton(row, "Ctrl");
+        ctrlBtn.setOnClickListener(v -> {
+            ctrlArmed = !ctrlArmed;
+            ctrlBtn.setText(ctrlArmed ? "Ctrl●" : "Ctrl");
+        });
+        altBtn = modButton(row, "Alt");
+        altBtn.setOnClickListener(v -> {
+            altArmed = !altArmed;
+            altBtn.setText(altArmed ? "Alt●" : "Alt");
+        });
+        Button space = modButton(row, "Space");
+        space.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 3.0f));
+        space.setOnClickListener(v -> sendKey(0x20));
+        addKeyToRow(row, "←", 0xFF51);
+        addKeyToRow(row, "↑", 0xFF52);
+        addKeyToRow(row, "↓", 0xFF54);
+        addKeyToRow(row, "→", 0xFF53);
+        kb.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
+        return kb;
+    }
+
+    private Button modButton(LinearLayout row, String label) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setTextSize(11);
+        b.setMinWidth(0);
+        b.setMinHeight(0);
+        b.setPadding(2, 2, 2, 2);
+        row.addView(b, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        return b;
+    }
+
+    private void addKeyRow(LinearLayout kb, String[][] keys) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (String[] k : keys) addKeyToRow(row, k[0], Integer.parseInt(k[1]));
+        kb.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
+    }
+
+    private void addKeyToRow(LinearLayout row, String label, int keysym) {
+        Button b = modButton(row, label);
+        b.setOnClickListener(v -> sendKey(keysym));
+    }
+
+    private void sendKey(int keysym) {
+        XInput xi = xinput;
+        if (xi == null) return;
+        xi.key(keysym, shiftArmed, ctrlArmed, altArmed);
+        if (shiftArmed || ctrlArmed || altArmed) {
+            shiftArmed = ctrlArmed = altArmed = false;
+            shiftBtn.setText("Shift");
+            ctrlBtn.setText("Ctrl");
+            altBtn.setText("Alt");
+        }
     }
 
     @Override
@@ -128,6 +310,11 @@ public class MainActivity extends Activity {
             xcmd.add("-nolock");
             xcmd.add("-nolisten");
             xcmd.add("tcp");
+            xcmd.add("+extension");
+            xcmd.add("XTEST");
+            // No auth on the guest socket: without -ac the SECURITY
+            // extension treats clients as untrusted and hides XTEST.
+            xcmd.add("-ac");
             xvfbProcess = startLogged(xcmd, files, hostbin, "xvfb");
             File xsock = new File(rootfs, "tmp/.X11-unix/X0");
             boolean up = false;
@@ -137,29 +324,82 @@ public class MainActivity extends Activity {
             }
             log("XVFB_SOCKET=" + up);
             if (!up) return;
+            try {
+                xinput = XInput.connect(xsock);
+                log("XINPUT_READY root=" + xinput.rootWindow
+                        + " keysyms=" + xinput.keysymCount());
+            } catch (Exception e) {
+                log("XINPUT_ERROR " + e);
+            }
 
-            List<String> ncmd = wineCmd(hostbin, rootfs,
-                    "explorer", "/desktop=WL,1280x720", "notepad.exe");
-            ncmd.add(ncmd.indexOf("/usr/local/bin/box64"), "DISPLAY=:0");
+            // PUKEY launch test when the game is staged, otherwise the
+            // notepad desktop proof. The game arrives as pukey.tar in the
+            // external files dir and is extracted into internal storage:
+            // shell-pushed directory trees are hidden from the app by the
+            // FUSE layer, but a single staged file (like rootfs.tar.gz)
+            // is visible.
+            File ext = getExternalFilesDir(null);
+            String pukeyRel = "PUKEY_GODDESS_SHOT_TRICK/PUKEY_GODDESS_SHOT_TRICK"
+                    + "/Binaries/Win64/PUKEY_GODDESS_SHOT_TRICK-Win64-Shipping.exe";
+            File gamesDir = new File(getFilesDir(), "games");
+            File pukeyExe = new File(gamesDir, pukeyRel);
+            if (!pukeyExe.exists() && ext != null) {
+                File staged = new File(ext, "pukey.tar");
+                if (staged.exists() && staged.length() > 0) {
+                    log("extracting pukey.tar (" + staged.length() + " bytes) ...");
+                    long t0 = System.currentTimeMillis();
+                    mkdirs(gamesDir);
+                    try (InputStream in = new java.io.FileInputStream(staged)) {
+                        extractTar(in, gamesDir);
+                    }
+                    log("pukey extracted in " + (System.currentTimeMillis() - t0) / 1000 + "s");
+                }
+            }
+            boolean havePukey = pukeyExe.exists();
+            log("PUKEY_CHECK have=" + havePukey);
+            List<String> ncmd;
+            if (havePukey) {
+                installDxvk(rootfs);
+                ncmd = wineCmd(hostbin, rootfs,
+                        "explorer", "/desktop=WL,1280x720",
+                        "cmd", "/c",
+                        "cd /d G:\\PUKEY_GODDESS_SHOT_TRICK\\PUKEY_GODDESS_SHOT_TRICK"
+                                + "\\Binaries\\Win64 && PUKEY_GODDESS_SHOT_TRICK-Win64-Shipping.exe"
+                                + " -dx11 -fullscreen -ResX=1280 -ResY=720");
+                int at = ncmd.indexOf("/usr/local/bin/box64");
+                ncmd.add(at, "DISPLAY=:0");
+                ncmd.add(at, "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.aarch64.json"
+                        + ":/usr/share/vulkan/icd.d/lvp_icd.x86_64.json");
+                ncmd.add(at, "DXVK_LOG_LEVEL=info");
+                ncmd.add(at, "VK_LOADER_DEBUG=error");
+                ncmd.add(at, "WINEDLLOVERRIDES=mscoree=d;mshtml=d;d3d11=n,b;dxgi=n,b;d3d10core=n,b");
+                log("PUKEY_SESSION_STARTED");
+            } else {
+                ncmd = wineCmd(hostbin, rootfs,
+                        "explorer", "/desktop=WL,1280x720", "notepad.exe");
+                ncmd.add(ncmd.indexOf("/usr/local/bin/box64"), "DISPLAY=:0");
+                log("GUI_SESSION_STARTED");
+            }
             wineProcess = startLogged(ncmd, files, hostbin, "wine-gui");
-            log("GUI_SESSION_STARTED");
 
             File fb = new File(rootfs, "root/fb/Xvfb_screen0");
             Thread refresher = new Thread(() -> refreshLoop(fb), "fb-refresh");
             refresher.setDaemon(true);
             refresher.start();
 
-            // Remote-verification snapshot after the desktop settles.
-            Thread.sleep(40000);
-            if (fb.exists()) {
-                File snap = new File(files, "fb0.xwd");
-                try (InputStream in = new java.io.FileInputStream(fb);
-                     OutputStream os = new FileOutputStream(snap)) {
-                    copy(in, os);
+            // Remote-verification snapshots while the session settles.
+            for (int i = 0; i < 4; i++) {
+                Thread.sleep(i == 0 ? 40000 : 60000);
+                if (fb.exists()) {
+                    File snap = new File(files, "fb" + i + ".xwd");
+                    try (InputStream in = new java.io.FileInputStream(fb);
+                         OutputStream os = new FileOutputStream(snap)) {
+                        copy(in, os);
+                    }
+                    log("FB_SNAPSHOT fb" + i + " bytes=" + snap.length());
+                } else {
+                    log("FB_MISSING");
                 }
-                log("FB_SNAPSHOT bytes=" + snap.length());
-            } else {
-                log("FB_MISSING");
             }
             long deadline = System.currentTimeMillis() + 20 * 60 * 1000;
             while (sessionAlive && System.currentTimeMillis() < deadline) Thread.sleep(1000);
@@ -170,6 +410,39 @@ public class MainActivity extends Activity {
             if (wineProcess != null) wineProcess.destroy();
             if (xvfbProcess != null) xvfbProcess.destroy();
             log("GUI_TEST_DONE");
+        }
+    }
+
+    /** Copy DXVK x64 DLLs into the Wine prefix (host-side file copy). */
+    private void installDxvk(File rootfs) {
+        try {
+            File src = new File(rootfs, "opt/dxvk/x64");
+            File dst = new File(rootfs, "root/.wine/drive_c/windows/system32");
+            mkdirs(dst);
+            int n = 0;
+            File[] dlls = src.listFiles((d, name) -> name.endsWith(".dll"));
+            if (dlls != null) {
+                for (File dll : dlls) {
+                    try (InputStream in = new java.io.FileInputStream(dll);
+                         OutputStream os = new FileOutputStream(new File(dst, dll.getName()))) {
+                        copy(in, os);
+                    }
+                    n++;
+                }
+            }
+            log("DXVK_INSTALLED dlls=" + n);
+            // Map /games as drive G: so the game sees a normal Windows
+            // path (the unix UNC path breaks UE5's engine-dir resolution
+            // and its ICU data loading).
+            File dosdev = new File(rootfs, "root/.wine/dosdevices");
+            mkdirs(dosdev);
+            File gdrive = new File(dosdev, "g:");
+            if (!gdrive.exists() && !isSymlink(gdrive)) {
+                Os.symlink("/games", gdrive.getAbsolutePath());
+            }
+            log("GDRIVE_MAPPED");
+        } catch (Exception e) {
+            log("DXVK_INSTALL_ERROR " + e);
         }
     }
 
@@ -184,12 +457,12 @@ public class MainActivity extends Activity {
                         });
                     }
                 }
-                Thread.sleep(700);
+                Thread.sleep(200);
             } catch (InterruptedException e) {
                 return;
             } catch (Exception ignored) {
                 try {
-                    Thread.sleep(700);
+                    Thread.sleep(200);
                 } catch (InterruptedException e) {
                     return;
                 }
@@ -262,6 +535,11 @@ public class MainActivity extends Activity {
         cmd.add("/proc");
         cmd.add("-b");
         cmd.add("/sys");
+        File gamesInternal = new File(getFilesDir(), "games");
+        if (gamesInternal.exists()) {
+            cmd.add("-b");
+            cmd.add(gamesInternal.getAbsolutePath() + ":/games");
+        }
         cmd.add("-w");
         cmd.add("/root");
         return cmd;
@@ -575,5 +853,241 @@ public class MainActivity extends Activity {
     private static void skipPadding(InputStream in, long size) throws Exception {
         long pad = (512 - (size % 512)) % 512;
         skipFully(in, pad);
+    }
+
+    /**
+     * Minimal X11 client speaking just enough protocol to inject pointer
+     * and keyboard events into the guest Xvfb via the XTEST extension.
+     * Connects to the guest's unix socket from the app process (same uid,
+     * internal storage), so no extra guest helper binary is needed.
+     */
+    static final class XInput {
+        final int rootWindow;
+        private final OutputStream out;
+        private final int xtestOpcode;
+        private final java.util.Map<Integer, int[]> keysymToKeycode = new java.util.HashMap<>();
+        private int lastX;
+        private int lastY;
+
+        private XInput(OutputStream out, int rootWindow, int xtestOpcode) {
+            this.out = out;
+            this.rootWindow = rootWindow;
+            this.xtestOpcode = xtestOpcode;
+        }
+
+        int keysymCount() {
+            return keysymToKeycode.size();
+        }
+
+        static XInput connect(File xsock) throws Exception {
+            LocalSocket sock = new LocalSocket();
+            sock.connect(new LocalSocketAddress(xsock.getAbsolutePath(),
+                    LocalSocketAddress.Namespace.FILESYSTEM));
+            InputStream in = sock.getInputStream();
+            OutputStream out = sock.getOutputStream();
+            // Client handshake: little-endian, protocol 11.0, no auth.
+            byte[] hello = new byte[12];
+            hello[0] = 'l';
+            hello[2] = 11;
+            out.write(hello);
+            out.flush();
+            byte[] head = readN(in, 8);
+            if (head[0] != 1) throw new IllegalStateException("X11 handshake refused");
+            int extraLen = u16(head, 6) * 4;
+            byte[] setup = readN(in, extraLen);
+            int vendorLen = u16(setup, 16);
+            int numScreens = setup[20] & 0xff;
+            int numFormats = setup[21] & 0xff;
+            int minKeycode = setup[26] & 0xff;
+            int maxKeycode = setup[27] & 0xff;
+            int off = 32 + pad4(vendorLen) + numFormats * 8;
+            if (numScreens < 1) throw new IllegalStateException("no X screens");
+            int root = (int) u32(setup, off);
+
+            // QueryExtension "XTEST" (opcode 98).
+            byte[] rep = queryExtension(in, out, "XTEST");
+            if ((rep[8] & 0xff) == 0) { // present is byte 8 in xQueryExtensionReply
+                StringBuilder sb = new StringBuilder("XTEST absent;");
+                for (String n : new String[]{"RENDER", "BIG-REQUESTS", "XInputExtension"}) {
+                    byte[] r = queryExtension(in, out, n);
+                    sb.append(' ').append(n).append('=').append(r[8] & 0xff)
+                            .append('/').append(r[9] & 0xff);
+                }
+                throw new IllegalStateException(sb.toString());
+            }
+            int xtestOpcode = rep[9] & 0xff;
+
+            XInput xi = new XInput(out, root, xtestOpcode);
+            xi.loadKeymap(in, minKeycode, maxKeycode);
+            // Drain async errors/events so the socket never backs up.
+            Thread drain = new Thread(() -> {
+                byte[] buf = new byte[4096];
+                try {
+                    while (in.read(buf) > 0) {
+                        // discard
+                    }
+                } catch (Exception ignored) {
+                }
+            }, "xinput-drain");
+            drain.setDaemon(true);
+            drain.start();
+            return xi;
+        }
+
+        private static byte[] queryExtension(InputStream in, OutputStream out, String ext)
+                throws Exception {
+            byte[] name = ext.getBytes("US-ASCII");
+            byte[] q = new byte[8 + pad4(name.length)];
+            q[0] = 98;
+            put16(q, 2, q.length / 4);
+            put16(q, 4, name.length);
+            System.arraycopy(name, 0, q, 8, name.length);
+            out.write(q);
+            out.flush();
+            return readReply(in);
+        }
+
+        private void loadKeymap(InputStream in, int minKeycode, int maxKeycode) throws Exception {
+            // The guest Xvfb serves an empty core keymap (xkb data missing),
+            // so use the standard evdev keycode table (X keycode = evdev+8),
+            // which is what Xvfb/Wine assume by default.
+            String rows = "1234567890-=";
+            for (int i = 0; i < rows.length(); i++) {
+                keysymToKeycode.put((int) rows.charAt(i), new int[]{10 + i, 0});
+            }
+            String qrow = "qwertyuiop[]";
+            for (int i = 0; i < qrow.length(); i++) {
+                keysymToKeycode.put((int) qrow.charAt(i), new int[]{24 + i, 0});
+            }
+            String arow = "asdfghjkl;'\\";
+            for (int i = 0; i < arow.length(); i++) {
+                keysymToKeycode.put((int) arow.charAt(i), new int[]{38 + i, 0});
+            }
+            String zrow = "zxcvbnm,./";
+            for (int i = 0; i < zrow.length(); i++) {
+                keysymToKeycode.put((int) zrow.charAt(i), new int[]{52 + i, 0});
+            }
+            keysymToKeycode.put(0xFF1B, new int[]{9, 0});   // Escape
+            keysymToKeycode.put(0xFF08, new int[]{22, 0});  // BackSpace
+            keysymToKeycode.put(0xFF09, new int[]{23, 0});  // Tab
+            keysymToKeycode.put(0xFF0D, new int[]{36, 0});  // Return
+            keysymToKeycode.put(0xFFE3, new int[]{37, 0});  // Control_L
+            keysymToKeycode.put(0xFFE1, new int[]{50, 0});  // Shift_L
+            keysymToKeycode.put(0xFFE9, new int[]{64, 0});  // Alt_L
+            keysymToKeycode.put(0x20, new int[]{65, 0});    // space
+            keysymToKeycode.put(0xFF51, new int[]{113, 0}); // Left
+            keysymToKeycode.put(0xFF52, new int[]{111, 0}); // Up
+            keysymToKeycode.put(0xFF53, new int[]{114, 0}); // Right
+            keysymToKeycode.put(0xFF54, new int[]{116, 0}); // Down
+            for (int i = 0; i < 10; i++) {
+                keysymToKeycode.put(0xFFBE + i, new int[]{67 + i, 0}); // F1..F10
+            }
+            keysymToKeycode.put(0xFFC8, new int[]{95, 0});  // F11
+            keysymToKeycode.put(0xFFC9, new int[]{96, 0});  // F12
+        }
+
+        synchronized void motion(int x, int y) {
+            lastX = x;
+            lastY = y;
+            fakeInput(6, 0, x, y); // MotionNotify
+        }
+
+        synchronized void button(int button, boolean press) {
+            fakeInput(press ? 4 : 5, button, lastX, lastY);
+        }
+
+        synchronized void key(int keysym, boolean shift, boolean ctrl, boolean alt) {
+            int[] kc = keysymToKeycode.get(keysym);
+            if (kc == null) return;
+            boolean needShift = shift || kc[1] == 1;
+            if (ctrl) fakeKey(0xFFE3, true);
+            if (alt) fakeKey(0xFFE9, true);
+            if (needShift) fakeKey(0xFFE1, true);
+            fakeInput(2, kc[0], lastX, lastY); // KeyPress
+            fakeInput(3, kc[0], lastX, lastY); // KeyRelease
+            if (needShift) fakeKey(0xFFE1, false);
+            if (alt) fakeKey(0xFFE9, false);
+            if (ctrl) fakeKey(0xFFE3, false);
+            flush();
+        }
+
+        private void fakeKey(int keysym, boolean press) {
+            int[] kc = keysymToKeycode.get(keysym);
+            if (kc != null) fakeInput(press ? 2 : 3, kc[0], lastX, lastY);
+        }
+
+        /** XTestFakeInput request (36 bytes, no reply). */
+        private void fakeInput(int type, int detail, int x, int y) {
+            byte[] r = new byte[36];
+            r[0] = (byte) xtestOpcode;
+            r[1] = 2; // FakeInput
+            put16(r, 2, 9);
+            r[4] = (byte) type;
+            r[5] = (byte) detail;
+            // time (8..11) = 0 = CurrentTime
+            put32(r, 12, rootWindow);
+            put16(r, 24, x);
+            put16(r, 26, y);
+            try {
+                out.write(r);
+                out.flush();
+            } catch (Exception ignored) {
+            }
+        }
+
+        private void flush() {
+            try {
+                out.flush();
+            } catch (Exception ignored) {
+            }
+        }
+
+        private static byte[] readReply(InputStream in) throws Exception {
+            while (true) {
+                byte[] head = readN(in, 32);
+                if (head[0] == 1) {
+                    int len = (int) u32(head, 4) * 4;
+                    if (len > 0) readN(in, len);
+                    return head;
+                }
+                // error (0) or event: 32-byte packets, keep waiting
+            }
+        }
+
+        private static byte[] readN(InputStream in, int n) throws Exception {
+            byte[] buf = new byte[n];
+            int got = 0;
+            while (got < n) {
+                int r = in.read(buf, got, n - got);
+                if (r < 0) throw new java.io.EOFException("x11 eof");
+                got += r;
+            }
+            return buf;
+        }
+
+        private static int pad4(int n) {
+            return (n + 3) & ~3;
+        }
+
+        private static int u16(byte[] b, int off) {
+            return (b[off] & 0xff) | ((b[off + 1] & 0xff) << 8);
+        }
+
+        private static long u32(byte[] b, int off) {
+            return (b[off] & 0xffL) | ((b[off + 1] & 0xffL) << 8)
+                    | ((b[off + 2] & 0xffL) << 16) | ((b[off + 3] & 0xffL) << 24);
+        }
+
+        private static void put16(byte[] b, int off, int v) {
+            b[off] = (byte) v;
+            b[off + 1] = (byte) (v >> 8);
+        }
+
+        private static void put32(byte[] b, int off, int v) {
+            b[off] = (byte) v;
+            b[off + 1] = (byte) (v >> 8);
+            b[off + 2] = (byte) (v >> 16);
+            b[off + 3] = (byte) (v >> 24);
+        }
     }
 }

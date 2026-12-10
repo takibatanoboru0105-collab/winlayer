@@ -42,6 +42,13 @@ main/x/xfonts-base/xfonts-base_1.0.5+nmu1_all.deb
 main/x/xfonts-encodings/xfonts-encodings_1.0.5-0ubuntu2_all.deb
 main/x/xfonts-utils/xfonts-utils_7.7+6build3_arm64.deb
 main/libp/libpng1.6/libpng16-16t64_1.6.43-5build1_arm64.deb
+main/v/vulkan-loader/libvulkan1_1.3.275.0-1build1_arm64.deb
+main/m/mesa/mesa-vulkan-drivers_24.0.5-1ubuntu1_arm64.deb
+main/libe/libedit/libedit2_3.1-20230828-1build1_arm64.deb
+main/w/wayland/libwayland-client0_1.22.0-2.1build1_arm64.deb
+main/libx/libxml2/libxml2_2.9.14+dfsg-1.3ubuntu3_arm64.deb
+main/libx/libxshmfence/libxshmfence1_1.3-1build5_arm64.deb
+main/i/icu/libicu74_74.2-1ubuntu3_arm64.deb
 main/libg/libglvnd/libgl1_1.7.0-1build1_arm64.deb
 main/libg/libglvnd/libglx0_1.7.0-1build1_arm64.deb
 main/e/expat/libexpat1_2.6.1-2build1_arm64.deb

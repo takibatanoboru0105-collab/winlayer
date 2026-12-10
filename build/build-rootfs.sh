@@ -41,7 +41,11 @@ mkdir -p "$OUT/rootfs/opt/wine"
 $TAR -xJf "$COMP/xow64/xow64-wine-10.12-staging.tar.xz" -C "$OUT/rootfs/opt/wine" --strip-components=2
 # xow64_wine_patch overlay is applied to the prefix at first run, not baked here.
 mkdir -p "$OUT/rootfs/opt/dxvk"
-$TAR -xzf "$COMP/dxvk-3.2.tar.gz" -C "$OUT/rootfs/opt/dxvk" --strip-components=1
+# DXVK 2.7.1, not 3.2: 3.2 requires VK_KHR_load_store_op_none, which the
+# Ubuntu noble Mesa 24.0.5 Lavapipe used for the M1 proof does not expose
+# (verified on device 2026-12-10; PUKEY reached its language-select screen
+# with 2.7.1). Revisit 3.2 once the Turnip (newer Mesa) ICD is in place.
+$TAR -xzf "$COMP/dxvk-2.7.1.tar.gz" -C "$OUT/rootfs/opt/dxvk" --strip-components=1
 
 echo "== [5/7] x86_64 graphics pack (Alma 9 RPMs: X11/Mesa/Vulkan loader/Lavapipe) =="
 python3 "$ROOT/build/fetch-gfx-x86_64.py" "$OUT/rootfs"

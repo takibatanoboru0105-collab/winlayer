@@ -196,7 +196,7 @@
 |---|---|---|---|---|---|
 | Wine | **2ランナー併用**（2026-12-10決定）: A= **xow64-wine 10.12-staging**（**x86_64 Wine** を Box64 で実行） / B= **proton-wine 11.0-3 ARM64EC**（bionic、分離起動） | A: — / B: 2026-12-08 | github.com/ar37-rs/xow64-wine / github.com/GameNative/proton-wine | LGPL-2.1+ | AがM1先行。Bはbionic側起動の設計が前提。本家11.0ソースビルドは後段 |
 | Box64 | **v0.4.4** | 2026-08-02 | github.com/ptitSeb/box64 | MIT | SD8Gen3プロファイルでビルド。Winlator 11.2 同梱＝実戦検証済み |
-| DXVK | **3.2** | 2026-11-26 | github.com/doitsujin/dxvk | zlib系（要再確認） | 本線のD3D11経路。VRAM退避改善が8GB機向き |
+| DXVK | **2.7.1**（M1実証用。3.2は保留） | 2026-11-26（3.2） | github.com/doitsujin/dxvk | zlib系（要再確認） | 3.2はVK_KHR_load_store_op_none必須でUbuntu noble Mesa 24.0.5のLavapipeが弾く（2026-12-10実機確認、2.7.1でPUKEY言語選択画面到達）。Turnip（新しいMesa）移行時に3.2へ戻す |
 | VKD3D-Proton | **3.2** | 2026-12-04 | github.com/HansKristian-Work/vkd3d-proton | LGPL-2.1+ | D3D12保険専用。M1主経路には入れない |
 | Mesa (Turnip) | **Purple Turnip T-30（.adpkg）**（2026-12-10決定） | — | github.com/MrPurple666/purple-turnip | MIT（Mesa） | ホスト側AdrenoToolsロード方式。T24-toastedは比較用。フォールバック: Mesa 26.3.1 自前glibcビルド |
 | rootfs | **Ubuntu 24.04 LTS arm64 minbase** | — | ubuntu.com / debootstrap | 各パッケージ準拠 | glibc 2.39。Focal(2.31)はTurnip現行ビルドの要求に不足する恐れ |
