@@ -18,38 +18,46 @@ UBUNTU_FILE="ubuntu-base-${UBUNTU_VER}-base-arm64.tar.gz"
 UBUNTU_URL="https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/${UBUNTU_FILE}"
 UBUNTU_SHA256="a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2"
 
-echo "== [1/5] fetch base =="
+echo "== [1/7] fetch base =="
 if [ ! -f "$CACHE/$UBUNTU_FILE" ]; then
   curl -L -o "$CACHE/$UBUNTU_FILE" "$UBUNTU_URL"
 fi
 echo "$UBUNTU_SHA256  $CACHE/$UBUNTU_FILE" | sha256sum -c -
 
-echo "== [2/5] extract base =="
+echo "== [2/7] extract base =="
 rm -rf "$OUT/rootfs"
 mkdir -p "$OUT/rootfs"
 $TAR -xzf "$CACHE/$UBUNTU_FILE" -C "$OUT/rootfs"
 
-echo "== [3/5] box64 + x86 userland =="
+echo "== [3/7] box64 + x86 userland =="
 # Box64 binary (cross-built, see build/build-box64.sh)
 install -m755 "$CACHE/box64-build/box64" "$OUT/rootfs/usr/local/bin/box64"
 # Official Box64 x86_64/i386 library bundles (extract at rootfs root)
 $TAR -xzf "$CACHE/box64-bundle-x86-libs-v0.4.4.tar.gz" -C "$OUT/rootfs"
 $TAR -xzf "$CACHE/box64-bundle-x86-pkgs-v0.4.4.tar.gz" -C "$OUT/rootfs"
 
-echo "== [4/5] wine (runner A) + dxvk =="
+echo "== [4/7] wine (runner A) + dxvk =="
 mkdir -p "$OUT/rootfs/opt/wine"
 $TAR -xJf "$COMP/xow64/xow64-wine-10.12-staging.tar.xz" -C "$OUT/rootfs/opt/wine" --strip-components=2
 # xow64_wine_patch overlay is applied to the prefix at first run, not baked here.
 mkdir -p "$OUT/rootfs/opt/dxvk"
 $TAR -xzf "$COMP/dxvk-3.2.tar.gz" -C "$OUT/rootfs/opt/dxvk" --strip-components=1
 
-echo "== [5/5] winlayer config + pack =="
+echo "== [5/7] x86_64 graphics pack (Alma 9 RPMs: X11/Mesa/Vulkan loader/Lavapipe) =="
+python3 "$ROOT/build/fetch-gfx-x86_64.py" "$OUT/rootfs"
+
+echo "== [6/7] aarch64 X stack (Xvfb + Mesa llvmpipe debs) =="
+bash "$ROOT/build/fetch-x-arm64.sh" "$OUT/rootfs"
+# xow64 wineserver has the Termux tmp path compiled in; it must exist in the guest.
+mkdir -p "$OUT/rootfs/data/data/com.termux/files/usr/tmp"
+
+echo "== [7/7] winlayer config + pack =="
 mkdir -p "$OUT/rootfs/opt/winlayer"
 cat > "$OUT/rootfs/opt/winlayer/env.sh" <<'EOS'
 # WinLayer guest environment (Runner A)
 export WINEARCH=win64
 export WINEPREFIX=${WINEPREFIX:-/root/.wine}
-export BOX64_LD_LIBRARY_PATH=/usr/lib/box64-x86_64-linux-gnu:/opt/wine/lib
+export BOX64_LD_LIBRARY_PATH=/usr/lib/box64-x86_64-linux-gnu:/usr/lib64:/opt/wine/lib
 export BOX64_DYNAREC=1
 export PATH=/opt/wine/bin:/usr/local/bin:$PATH
 # Vulkan ICD is injected host-side (AdrenoTools / Purple Turnip T-30);

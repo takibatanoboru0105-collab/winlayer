@@ -1,9 +1,13 @@
 package dev.winlayer.harness;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.system.Os;
 import android.text.method.ScrollingMovementMethod;
+import android.view.ViewGroup;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.io.BufferedReader;
@@ -24,17 +28,38 @@ import java.util.zip.GZIPInputStream;
  */
 public class MainActivity extends Activity {
     private TextView logView;
+    private ImageView screenView;
     private File logFile;
+    private volatile boolean sessionAlive = true;
+    private Process xvfbProcess;
+    private Process wineProcess;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        screenView = new ImageView(this);
+        screenView.setBackgroundColor(0xFF101010);
+        screenView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        root.addView(screenView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.2f));
         logView = new TextView(this);
         logView.setTextSize(11);
         logView.setMovementMethod(new ScrollingMovementMethod());
-        setContentView(logView);
+        root.addView(logView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
+        setContentView(root);
         logFile = new File(getFilesDir(), "last-run.log");
         new Thread(this::runHarness, "harness").start();
+    }
+
+    @Override
+    protected void onDestroy() {
+        sessionAlive = false;
+        if (wineProcess != null) wineProcess.destroy();
+        if (xvfbProcess != null) xvfbProcess.destroy();
+        super.onDestroy();
     }
 
     private void log(String s) {
@@ -62,15 +87,16 @@ public class MainActivity extends Activity {
             mkdirs(new File(rootfs, "data/data/com.termux/files/usr/tmp"));
             mkdirs(new File(files, "tmp"));
 
-            int rc = runWine(hostbin, rootfs, files, "wineboot", "--init");
+            int rc = runWine(hostbin, rootfs, files, null, "wineboot", "--init");
             log("wineboot exit=" + rc);
             File driveC = new File(rootfs, "root/.wine/drive_c");
             if (driveC.isDirectory()) {
                 String[] entries = driveC.list();
                 log("WINEBOOT_OK drive_c entries=" + (entries == null ? 0 : entries.length));
-                int rc2 = runWine(hostbin, rootfs, files, "cmd", "/c",
+                int rc2 = runWine(hostbin, rootfs, files, null, "cmd", "/c",
                         "echo WINLAYER_WINE_WORKS && ver");
                 log("wine cmd exit=" + rc2);
+                guiTest(hostbin, rootfs, files);
             } else {
                 log("WINEBOOT_NO_DRIVE_C");
             }
@@ -80,9 +106,154 @@ public class MainActivity extends Activity {
         }
     }
 
-    private int runWine(File hostbin, File rootfs, File files, String... wineArgs) throws Exception {
+    /** Visible display session: Xvfb renders the guest screen; a refresher
+     *  thread decodes its framebuffer (XWD) into the ImageView so the Wine
+     *  desktop is actually visible on the phone. Session runs until the
+     *  activity is destroyed (20 min safety cap). */
+    private void guiTest(File hostbin, File rootfs, File files) {
+        try {
+            mkdirs(new File(rootfs, "root/fb"));
+            List<String> xcmd = prootBase(hostbin, rootfs);
+            xcmd.add("/usr/bin/env");
+            xcmd.add("-i");
+            xcmd.add("HOME=/root");
+            xcmd.add("PATH=/usr/bin:/bin");
+            xcmd.add("/usr/bin/Xvfb");
+            xcmd.add(":0");
+            xcmd.add("-screen");
+            xcmd.add("0");
+            xcmd.add("1280x720x24");
+            xcmd.add("-fbdir");
+            xcmd.add("/root/fb");
+            xcmd.add("-nolock");
+            xcmd.add("-nolisten");
+            xcmd.add("tcp");
+            xvfbProcess = startLogged(xcmd, files, hostbin, "xvfb");
+            File xsock = new File(rootfs, "tmp/.X11-unix/X0");
+            boolean up = false;
+            for (int i = 0; i < 60 && !up; i++) {
+                Thread.sleep(500);
+                up = xsock.exists();
+            }
+            log("XVFB_SOCKET=" + up);
+            if (!up) return;
+
+            List<String> ncmd = wineCmd(hostbin, rootfs,
+                    "explorer", "/desktop=WL,1280x720", "notepad.exe");
+            ncmd.add(ncmd.indexOf("/usr/local/bin/box64"), "DISPLAY=:0");
+            wineProcess = startLogged(ncmd, files, hostbin, "wine-gui");
+            log("GUI_SESSION_STARTED");
+
+            File fb = new File(rootfs, "root/fb/Xvfb_screen0");
+            Thread refresher = new Thread(() -> refreshLoop(fb), "fb-refresh");
+            refresher.setDaemon(true);
+            refresher.start();
+
+            // Remote-verification snapshot after the desktop settles.
+            Thread.sleep(40000);
+            if (fb.exists()) {
+                File snap = new File(files, "fb0.xwd");
+                try (InputStream in = new java.io.FileInputStream(fb);
+                     OutputStream os = new FileOutputStream(snap)) {
+                    copy(in, os);
+                }
+                log("FB_SNAPSHOT bytes=" + snap.length());
+            } else {
+                log("FB_MISSING");
+            }
+            long deadline = System.currentTimeMillis() + 20 * 60 * 1000;
+            while (sessionAlive && System.currentTimeMillis() < deadline) Thread.sleep(1000);
+            log("GUI_SESSION_END");
+        } catch (Exception e) {
+            log("GUI_TEST_ERROR " + e);
+        } finally {
+            if (wineProcess != null) wineProcess.destroy();
+            if (xvfbProcess != null) xvfbProcess.destroy();
+            log("GUI_TEST_DONE");
+        }
+    }
+
+    private void refreshLoop(File fb) {
+        while (sessionAlive) {
+            try {
+                if (fb.exists() && fb.length() > 100000) {
+                    Bitmap bmp = decodeXwd(fb);
+                    if (bmp != null) {
+                        runOnUiThread(() -> {
+                            if (sessionAlive) screenView.setImageBitmap(bmp);
+                        });
+                    }
+                }
+                Thread.sleep(700);
+            } catch (InterruptedException e) {
+                return;
+            } catch (Exception ignored) {
+                try {
+                    Thread.sleep(700);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /** Minimal XWD (X Window Dump) decoder for Xvfb -fbdir output. */
+    private static Bitmap decodeXwd(File f) throws Exception {
+        byte[] d;
+        try (InputStream in = new java.io.FileInputStream(f)) {
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            copy(in, bos);
+            d = bos.toByteArray();
+        }
+        if (d.length < 100) return null;
+        java.util.function.IntFunction<Integer> u32 = off ->
+                ((d[off] & 0xff) << 24) | ((d[off + 1] & 0xff) << 16)
+                        | ((d[off + 2] & 0xff) << 8) | (d[off + 3] & 0xff);
+        int headerSize = u32.apply(0);
+        int format = u32.apply(8);
+        int width = u32.apply(16);
+        int height = u32.apply(20);
+        int byteOrder = u32.apply(28);
+        int bpp = u32.apply(44);
+        int bytesPerLine = u32.apply(48);
+        int redMask = u32.apply(56);
+        int greenMask = u32.apply(60);
+        int blueMask = u32.apply(64);
+        int ncolors = u32.apply(76);
+        if (format != 2 || width <= 0 || height <= 0 || width > 4096 || height > 4096) return null;
+        int dataOff = headerSize + ncolors * 12;
+        int bytesPerPixel = Math.max(1, bpp / 8);
+        int[] px = new int[width * height];
+        int rShift = Integer.numberOfTrailingZeros(redMask);
+        int gShift = Integer.numberOfTrailingZeros(greenMask);
+        int bShift = Integer.numberOfTrailingZeros(blueMask);
+        int rMax = redMask >>> rShift;
+        int gMax = greenMask >>> gShift;
+        int bMax = blueMask >>> bShift;
+        for (int y = 0; y < height; y++) {
+            int row = dataOff + y * bytesPerLine;
+            for (int x = 0; x < width; x++) {
+                int off = row + x * bytesPerPixel;
+                if (off + bytesPerPixel > d.length) return null;
+                int v = 0;
+                if (byteOrder == 1) { // MSBFirst
+                    for (int i = 0; i < bytesPerPixel; i++) v = (v << 8) | (d[off + i] & 0xff);
+                } else { // LSBFirst
+                    for (int i = bytesPerPixel - 1; i >= 0; i--) v = (v << 8) | (d[off + i] & 0xff);
+                }
+                int r = ((v & redMask) >>> rShift) * 255 / Math.max(1, rMax);
+                int g = ((v & greenMask) >>> gShift) * 255 / Math.max(1, gMax);
+                int b = ((v & blueMask) >>> bShift) * 255 / Math.max(1, bMax);
+                px[y * width + x] = 0xFF000000 | (r << 16) | (g << 8) | b;
+            }
+        }
+        return Bitmap.createBitmap(px, width, height, Bitmap.Config.ARGB_8888);
+    }
+
+    private List<String> prootBase(File hostbin, File rootfs) {
         List<String> cmd = new ArrayList<>();
         cmd.add(new File(hostbin, "proot").getAbsolutePath());
+        cmd.add("-0"); // fake root: Xorg only accepts -nolock as uid 0
         cmd.add("-r");
         cmd.add(rootfs.getAbsolutePath());
         cmd.add("-b");
@@ -93,6 +264,30 @@ public class MainActivity extends Activity {
         cmd.add("/sys");
         cmd.add("-w");
         cmd.add("/root");
+        return cmd;
+    }
+
+    private Process startLogged(List<String> cmd, File files, File hostbin, String tag) throws Exception {
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        pb.directory(files);
+        pb.redirectErrorStream(true);
+        pb.environment().put("LD_LIBRARY_PATH", hostbin.getAbsolutePath());
+        pb.environment().put("PROOT_LOADER", new File(hostbin, "loader").getAbsolutePath());
+        pb.environment().put("PROOT_LOADER_32", new File(hostbin, "loader32").getAbsolutePath());
+        pb.environment().put("PROOT_TMP_DIR", new File(files, "tmp").getAbsolutePath());
+        Process p = pb.start();
+        new Thread(() -> {
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+                String line;
+                while ((line = br.readLine()) != null) log("[" + tag + "] " + line);
+            } catch (Exception ignored) {
+            }
+        }, "log-" + tag).start();
+        return p;
+    }
+
+    private List<String> wineCmd(File hostbin, File rootfs, String... wineArgs) {
+        List<String> cmd = prootBase(hostbin, rootfs);
         cmd.add("/usr/bin/env");
         cmd.add("-i");
         cmd.add("HOME=/root");
@@ -101,12 +296,20 @@ public class MainActivity extends Activity {
         cmd.add("WINEPREFIX=/root/.wine");
         cmd.add("WINEARCH=win64");
         cmd.add("WINEDLLOVERRIDES=mscoree=d;mshtml=d");
-        cmd.add("BOX64_LD_LIBRARY_PATH=/usr/lib/box64-x86_64-linux-gnu:/opt/wine/lib");
+        cmd.add("BOX64_LD_LIBRARY_PATH=/usr/lib/box64-x86_64-linux-gnu:/usr/lib64:/opt/wine/lib");
         cmd.add("BOX64_NOBANNER=1");
         cmd.add("/usr/local/bin/box64");
         cmd.add("/opt/wine/bin/wine");
         for (String a : wineArgs) cmd.add(a);
+        return cmd;
+    }
 
+    private int runWine(File hostbin, File rootfs, File files, String extraEnv, String... wineArgs) throws Exception {
+        List<String> cmd = wineCmd(hostbin, rootfs, wineArgs);
+        if (extraEnv != null) {
+            // insert before the box64 path (env assignments must precede the program)
+            cmd.add(cmd.indexOf("/usr/local/bin/box64"), extraEnv);
+        }
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.directory(files);
         pb.redirectErrorStream(true);
@@ -147,7 +350,7 @@ public class MainActivity extends Activity {
     }
 
     private void extractRootfsIfNeeded(File rootfs) throws Exception {
-        // The asset tar contains a top-level "rootfs/" directory, so it is
+        // The tar contains a top-level "rootfs/" directory, so it is
         // extracted into filesDir itself. An earlier build extracted into
         // files/rootfs by mistake, producing files/rootfs/rootfs; wipe that.
         File nested = new File(rootfs, "rootfs");
@@ -155,21 +358,51 @@ public class MainActivity extends Activity {
             log("removing wrongly nested extraction");
             deleteRecursively(rootfs);
         }
-        File marker = new File(rootfs, ".extracted-v2");
-        if (marker.exists()) {
+        // Preferred source: a staged tar in the app-specific external dir
+        // (adb push .../Android/data/dev.winlayer.harness/files/rootfs.tar.gz),
+        // so the APK itself stays small. Fall back to the bundled asset.
+        File ext = getExternalFilesDir(null);
+        File staged = ext != null ? new File(ext, "rootfs.tar.gz") : null;
+        boolean useStaged = staged != null && staged.exists() && staged.length() > 0;
+        long tarSize = useStaged ? staged.length() : -1;
+        File marker = new File(rootfs, ".extracted");
+        if (marker.exists() && readMarkerSize(marker) == tarSize) {
             log("rootfs already extracted");
             return;
         }
-        log("extracting rootfs.tar.gz ...");
+        if (rootfs.exists()) {
+            log("wiping previous rootfs");
+            deleteRecursively(rootfs);
+        }
+        log("extracting rootfs.tar.gz from " + (useStaged ? "staged file" : "assets")
+                + " (" + tarSize + " bytes) ...");
         long start = System.currentTimeMillis();
-        try (InputStream in = new GZIPInputStream(getAssets().open("rootfs.tar.gz"), 1 << 16)) {
+        InputStream raw = useStaged
+                ? new java.io.FileInputStream(staged)
+                : getAssets().open("rootfs.tar.gz");
+        try (InputStream in = new GZIPInputStream(raw, 1 << 16)) {
             extractTar(in, getFilesDir());
         }
         mkdirs(rootfs);
         try (FileOutputStream fos = new FileOutputStream(marker)) {
-            fos.write(1);
+            fos.write(String.valueOf(tarSize).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
         }
         log("rootfs extracted in " + (System.currentTimeMillis() - start) / 1000 + "s");
+    }
+
+    private static long readMarkerSize(File marker) {
+        try {
+            byte[] buf = new byte[32];
+            int n;
+            try (InputStream in = new java.io.FileInputStream(marker)) {
+                n = in.read(buf);
+            }
+            if (n <= 0) return Long.MIN_VALUE;
+            return Long.parseLong(new String(buf, 0, n,
+                    java.nio.charset.StandardCharsets.US_ASCII).trim());
+        } catch (Exception e) {
+            return Long.MIN_VALUE;
+        }
     }
 
     private static void deleteRecursively(File f) {
